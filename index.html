@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ポケモンチャンピオンズ 3体選出アシスタント</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f4f6f8;margin:0;color:#18202a}
+main{max-width:980px;margin:auto;padding:18px}.card{background:#fff;border-radius:16px;padding:18px;margin:14px 0;box-shadow:0 3px 14px #0001}
+h1{font-size:24px;margin:4px 0 8px}.sub{color:#65717d}
+button{border:0;border-radius:10px;padding:11px 16px;background:#2563eb;color:white;font-weight:700;cursor:pointer}
+button.secondary{background:#e8edf3;color:#263241}button.danger{background:#dc2626}
+input[type=file]{width:100%;padding:12px;border:2px dashed #cbd5e1;border-radius:12px;box-sizing:border-box}
+#preview{max-width:100%;max-height:420px;border-radius:12px;margin-top:12px;display:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.poke{border:1px solid #dce2e8;border-radius:12px;padding:12px;background:#fafbfc}
+.poke b{font-size:18px}.type{display:inline-block;padding:3px 8px;border-radius:999px;background:#e8edf3;margin:4px 3px 0 0;font-size:12px}
+.rec{border:2px solid #2563eb;background:#eff6ff}
+.small{font-size:13px;color:#64748b}.score{font-size:28px;font-weight:800}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#status{margin-top:10px;font-weight:700}.warn{color:#b45309}.ok{color:#15803d}
+textarea{width:100%;min-height:80px;box-sizing:border-box;border:1px solid #ccd5df;border-radius:10px;padding:10px}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:7px;border-bottom:1px solid #e5e7eb;text-align:left}
+</style>
+</head>
+<body>
+<main>
+<div class="card">
+<h1>⚔️ ポケモンチャンピオンズ 3体選出アシスタント</h1>
+<div class="sub">相手6体のスクショ → OCRで名前抽出 → タイプ判定 → 自分の6体からおすすめ3体を自動選出</div>
+</div>
+
+<div class="card">
+<h2>① 相手6体のスクショ</h2>
+<input id="file" type="file" accept="image/*">
+<img id="preview">
+<div id="status"></div>
+<div class="row" style="margin-top:10px">
+<button id="ocrBtn">スクショを読み取る</button>
+<button class="secondary" id="demoBtn">デモ入力</button>
+</div>
+<p class="small">OCRはブラウザ内で実行します。画像はこのページから外部サーバーへ送信しません（OCRライブラリの読み込みを除く）。</p>
+</div>
+
+<div class="card">
+<h2>② OCR結果（必要なら修正）</h2>
+<textarea id="names" placeholder="例：ガブリアス&#10;ミミッキュ&#10;サーフゴー&#10;..."></textarea>
+<div class="row" style="margin-top:10px"><button id="analyzeBtn">タイプ判定＆3体選出</button></div>
+</div>
+
+<div class="card">
+<h2>相手6体</h2>
+<div id="opponents" class="grid"></div>
+</div>
+
+<div class="card">
+<h2>③ おすすめ3体</h2>
+<div id="recommendation" class="grid"></div>
+<p id="explain" class="small"></p>
+</div>
+
+<div class="card">
+<h2>自分の6体</h2>
+<p class="small">現在の想定パーティ。名前を変更すれば別パーティでも使えます。</p>
+<div id="myTeam" class="grid"></div>
+</div>
+
+<div class="card">
+<h2>判定の考え方</h2>
+<ul>
+<li>相手のタイプから、自分の各ポケモンが受けるタイプ相性を計算。</li>
+<li>自分のタイプから、相手へのタイプ一致・有効打の候補を計算。</li>
+<li>6体から3体を総当たりし、「弱点を突かれにくい」「相手のタイプへ有効なタイプを持つ」組み合わせを高評価。</li>
+<li>実際の技構成・特性・持ち物・努力値・テラスタル等まではスクショから完全には判定できないため、最終判断の補助として使用。</li>
+</ul>
+</div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+const T={
+"ノーマル":{weak:["かくとう"],res:[],imm:["ゴースト"]},
+"ほのお":{weak:["みず","じめん","いわ"],res:["ほのお","くさ","こおり","むし","はがね","フェアリー"],imm:[]},
+"みず":{weak:["でんき","くさ"],res:["ほのお","みず","こおり","はがね"],imm:[]},
+"でんき":{weak:["じめん"],res:["でんき","ひこう","はがね"],imm:[]},
+"くさ":{weak:["ほのお","こおり","どく","ひこう","むし"],res:["みず","でんき","くさ","じめん"],imm:[]},
+"こおり":{weak:["ほのお","かくとう","いわ","はがね"],res:["こおり"],imm:[]},
+"かくとう":{weak:["ひこう","エスパー","フェアリー"],res:["むし","いわ","あく"],imm:[]},
+"どく":{weak:["じめん","エスパー"],res:["くさ","かくとう","どく","むし","フェアリー"],imm:[]},
+"じめん":{weak:["みず","くさ","こおり"],res:["どく","いわ"],imm:["でんき"]},
+"ひこう":{weak:["でんき","こおり","いわ"],res:["くさ","かくとう","むし"],imm:["じめん"]},
+"エスパー":{weak:["むし","ゴースト","あく"],res:["かくとう","エスパー"],imm:[]},
+"むし":{weak:["ほのお","ひこう","いわ"],res:["くさ","かくとう","じめん"],imm:[]},
+"いわ":{weak:["みず","くさ","かくとう","じめん","はがね"],res:["ノーマル","ほのお","どく","ひこう"],imm:[]},
+"ゴースト":{weak:["ゴースト","あく"],res:["どく","むし"],imm:["ノーマル","かくとう"]},
+"ドラゴン":{weak:["こおり","ドラゴン","フェアリー"],res:["ほのお","みず","でんき","くさ"],imm:[]},
+"あく":{weak:["かくとう","むし","フェアリー"],res:["ゴースト","あく"],imm:["エスパー"]},
+"はがね":{weak:["ほのお","かくとう","じめん"],res:["ノーマル","くさ","こおり","ひこう","エスパー","むし","いわ","ドラゴン","はがね","フェアリー"],imm:["どく"]},
+"フェアリー":{weak:["どく","はがね"],res:["かくとう","むし","あく"],imm:["ドラゴン"]}
+};
+
+const P={
+"メガルカリオ":["かくとう","はがね"],"ルカリオ":["かくとう","はがね"],
+"ガブリアス":["じめん","ドラゴン"],"ミミッキュ":["ゴースト","フェアリー"],
+"アローラキュウコン":["こおり","フェアリー"],"キュウコン(アローラ)":["こおり","フェアリー"],
+"カイリュー":["ドラゴン","ひこう"],"アシレーヌ":["みず","フェアリー"],
+"ロトム(ウォッシュ)":["でんき","みず"],"ウォッシュロトム":["でんき","みず"],
+"サーフゴー":["はがね","ゴースト"],"メタグロス":["はがね","エスパー"],
+"ギャラドス":["みず","ひこう"],"ファイアロー":["ほのお","ひこう"],
+"ムクホーク":["ノーマル","ひこう"],"メガムクホーク":["ノーマル","ひこう"],
+"オニゴーリ":["こおり"],"ブラッキー":["あく"],"ヤドラン":["みず","エスパー"],
+"ラウドボーン":["ほのお","ゴースト"],"グレンアルマ":["ほのお","エスパー"],
+"ソウブレイズ":["ほのお","ゴースト"],"ペンドラー":["むし","どく"],
+"ヒスイゾロアーク":["ノーマル","ゴースト"],"ゾロアーク":["あく"],
+"ドデカバシ":["ノーマル","ひこう"],"オーダイル":["みず"],
+"バシャーモ":["ほのお","かくとう"],"マンムー":["こおり","じめん"],
+"メガシビルドン":["でんき"],"シビルドン":["でんき"],"きょじおーん":["いわ"],
+"メガカイリュー":["ドラゴン","ひこう"],"メガピジョット":["ノーマル","ひこう"],
+"ピジョット":["ノーマル","ひこう"],"ダイケンキ":["みず"],"エルフーン":["くさ","フェアリー"]
+};
+
+const aliases={
+"ルカリオ":"メガルカリオ","キュウコン":"アローラキュウコン","アローラキュウコン":"アローラキュウコン",
+"ロトム":"ロトム(ウォッシュ)","ウォッシュロトム":"ロトム(ウォッシュ)"
+};
+
+let my=["メガルカリオ","ガブリアス","ミミッキュ","アローラキュウコン","カイリュー","アシレーヌ"];
+
+function norm(s){return s.replace(/[ \t\r\n、,，。．・:：()（）]/g,"").trim()}
+function resolve(s){
+  s=norm(s); if(aliases[s]) s=aliases[s];
+  for(const k of Object.keys(P)) if(norm(k)===s) return k;
+  return Object.keys(P).find(k=>norm(k).includes(s)||s.includes(norm(k)))||null;
+}
+function mult(atk,defs){
+ let m=1;
+ for(const d of defs){if(T[d].imm.includes(atk))m*=0; else if(T[d].weak.includes(atk))m*=2; else if(T[d].res.includes(atk))m*=.5;}
+ return m;
+}
+function card(name,cls=""){
+ const ts=P[name]||[]; return `<div class="poke ${cls}"><b>${name}</b><br>${ts.map(x=>`<span class="type">${x}</span>`).join("")}</div>`;
+}
+function renderTeam(){
+ document.getElementById("myTeam").innerHTML=my.map((x,i)=>`
+ <div class="poke"><b>${x}</b><br>${P[x].map(t=>`<span class="type">${t}</span>`).join("")}
+ <button class="secondary" style="margin-top:8px" onclick="changeTeam(${i})">変更</button></div>`).join("");
+}
+function changeTeam(i){
+ const n=prompt("ポケモン名を入力",my[i]); const r=resolve(n||"");
+ if(r){my[i]=r;renderTeam()} else alert("対応しているポケモン名が見つかりません。");
+}
+function analyze(){
+ const raw=document.getElementById("names").value.split(/\n|[,、]/).map(x=>x.trim()).filter(Boolean);
+ const ops=raw.map(resolve);
+ const bad=raw.filter((x,i)=>!ops[i]);
+ if(bad.length) alert("認識できない名前があります: "+bad.join("、"));
+ const valid=ops.filter(Boolean).slice(0,6);
+ document.getElementById("opponents").innerHTML=valid.map(x=>card(x)).join("")||"<p>相手6体を入力してください。</p>";
+ if(!valid.length)return;
+
+ const scores=[];
+ for(let a=0;a<my.length;a++)for(let b=a+1;b<my.length;b++)for(let c=b+1;c<my.length;c++){
+   const trio=[my[a],my[b],my[c]];
+   let score=0, danger=0, offense=0;
+   for(const op of valid){
+     const ot=P[op];
+     let bestIn=0,bestOut=0;
+     for(const me of trio){
+       const incoming=Math.max(...ot.map(t=>mult(t,P[me])));
+       const outgoing=Math.max(...P[me].map(t=>mult(t,ot)));
+       bestIn=Math.max(bestIn,incoming); bestOut=Math.max(bestOut,outgoing);
+       if(incoming>1) danger+=incoming;
+     }
+     offense+=bestOut;
+     score += bestOut*2 - (bestIn>1?bestIn*2:0);
+   }
+   scores.push({trio,score,danger,offense});
+ }
+ scores.sort((x,y)=>y.score-x.score);
+ const top=scores.slice(0,3);
+ document.getElementById("recommendation").innerHTML=top.map((r,i)=>`
+ <div class="poke rec"><div class="small">第${i+1}候補</div><div class="score">${r.score.toFixed(1)}</div>
+ ${r.trio.map(x=>card(x)).join("")}
+ <div class="small">攻撃相性 ${r.offense.toFixed(1)} / 被弱点リスク ${r.danger.toFixed(1)}</div></div>`).join("");
+ document.getElementById("explain").textContent="※タイプ相性だけで6体から全組み合わせを評価しています。技構成まで入力できる版にすると、さらに精度を上げられます。";
+}
+document.getElementById("file").onchange=e=>{
+ const f=e.target.files[0];if(!f)return;
+ const img=document.getElementById("preview");img.src=URL.createObjectURL(f);img.style.display="block";
+};
+document.getElementById("demoBtn").onclick=()=>{
+ document.getElementById("names").value="サーフゴー\nギャラドス\nムクホーク\nブラッキー\nラウドボーン\nマンムー";analyze();
+};
+document.getElementById("analyzeBtn").onclick=analyze;
+document.getElementById("ocrBtn").onclick=async()=>{
+ const f=document.getElementById("file").files[0]; if(!f){alert("先にスクショを選択してください");return}
+ const st=document.getElementById("status"); st.textContent="OCR中… 少し待ってください";
+ try{
+  const {data}=await Tesseract.recognize(f,"jpn+eng",{logger:m=>{if(m.status==="recognizing text")st.textContent=`OCR中… ${Math.round(m.progress*100)}%`;}});
+  document.getElementById("names").value=data.text.split(/\n/).map(x=>x.trim()).filter(Boolean).join("\n");
+  st.textContent="OCR完了。誤認識があれば下の名前を修正して「タイプ判定＆3体選出」を押してください。";
+ }catch(e){st.textContent="OCRに失敗しました。名前を手入力してください。"}
+};
+renderTeam();
+</script>
+</body>
+</html>
